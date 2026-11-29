@@ -1,7 +1,7 @@
 import Foundation
 
 public enum PmonVersion {
-    public static let string = "0.2.3"
+    public static let string = "0.2.4"
 }
 
 /// Well-known locations. Everything lives in the user's home directory; nothing needs root.
