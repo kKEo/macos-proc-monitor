@@ -88,8 +88,12 @@ case "$CACHE" in
     *.bottle.tar.gz) ;;
     *) echo "the formula has no bottle for this Mac (cache path: $CACHE)"; exit 1 ;;
 esac
-# The cache file is <hash>--pmon--<version>.<tag>.bottle.tar.gz; the bottle in $OUT is pmon-<version>.<tag>.bottle.tar.gz.
-BOTTLE="$OUT/pmon-${CACHE##*--pmon--}"
+# The cache file ends in <version>.<tag>.bottle.tar.gz (the part before differs between Homebrew versions);
+# the bottle in $OUT is pmon-<version>.<tag>.bottle.tar.gz.
+TAG="${CACHE##*"$VERSION".}"
+TAG="${TAG%.bottle.tar.gz}"
+[[ "$TAG" =~ ^[a-z0-9_]+$ ]] || { echo "no bottle tag in the cache path $CACHE"; exit 1; }
+BOTTLE="$OUT/pmon-$VERSION.$TAG.bottle.tar.gz"
 [ -f "$BOTTLE" ] || { echo "no bottle $BOTTLE for the cache path $CACHE"; exit 1; }
 mkdir -p "$(dirname "$CACHE")"
 cp "$BOTTLE" "$CACHE"
