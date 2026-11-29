@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The dashboard's tabs. Every menu entry opens the one window on one of these.
 enum DashboardTab: String, CaseIterable, Identifiable {
-    case overview, live, slowdowns, findings, apps
+    case overview, live, slowdowns, findings, apps, report
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         case .slowdowns: return "Slowdowns"
         case .findings: return "Findings"
         case .apps: return "Apps"
+        case .report: return "Report"
         }
     }
     var symbol: String {
@@ -22,6 +23,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         case .slowdowns: return "tortoise"
         case .findings: return "exclamationmark.triangle"
         case .apps: return "app.dashed"
+        case .report: return "doc.richtext"
         }
     }
 }
@@ -34,6 +36,8 @@ final class DashboardModel: ObservableObject {
     @Published var tab: DashboardTab = .overview { didSet { if tab != oldValue { refresh() } } }
     @Published var range: TimeRange = .day { didSet { if range != oldValue { refresh() } } }
     @Published var liveMinutes = 15 { didSet { if liveMinutes != oldValue { refresh() } } }
+    /// The report's own period, 7 days unless changed, independent of the other tabs' range.
+    @Published var reportRange: TimeRange = .week { didSet { if reportRange != oldValue { refresh() } } }
 
     /// nil: no database. Otherwise the age of the newest sample, in seconds.
     @Published var sampleAge: Double?
@@ -43,6 +47,7 @@ final class DashboardModel: ObservableObject {
     @Published var live: [LivePoint] = []
     @Published var topApps: [TopApp] = []
     @Published var overview: Overview?
+    @Published var report: ReportData?
 
     @Published var episodes: [EpisodeRow] = []
     @Published var showAway = false
@@ -145,6 +150,8 @@ final class DashboardModel: ObservableObject {
                     topApps = try await data.topApps()
                 case .overview:
                     overview = try await data.overview(range: range)
+                case .report:
+                    report = try await data.report(range: reportRange)
                 case .slowdowns:
                     episodes = try await data.episodes(range: range)
                     if selectedEpisode == nil { selectedEpisode = episodes.first(where: { showAway || $0.episode.userPresent })?.id }

@@ -207,6 +207,22 @@ final class EpisodePipelineTests: XCTestCase {
         XCTAssertEqual(try db.scalarInt("SELECT COUNT(*) FROM episode_blame WHERE dim != 'cpu'"), 0, "dimensions that were quiet are not blamed")
     }
 
+    /// The reports' line for a slowdown names the culprit with its share, the victim, and the context.
+    func testEpisodeLinesDescribeCauseVictimAndContext() throws {
+        let db = try Database(path: tempDir(self) + "/a.db")
+        try runCpuScenario(db: db)
+
+        let lines = try Queries.episodeLines(db, since: 0, now: Int64.max / 2)
+        XCTAssertEqual(lines.count, 1)
+        let line = try XCTUnwrap(lines.first)
+        XCTAssertTrue(line.cause.hasPrefix("Hog ("), line.cause)
+        XCTAssertTrue(line.cause.contains("% of a core"), line.cause)
+        XCTAssertEqual(line.victim, "Victim")
+        XCTAssertEqual(line.context, ["Victim in focus"])
+        XCTAssertEqual(try Queries.hostLine(db), "TestMac1,1, Test M1 (2P+2E), 8 GB")
+        XCTAssertEqual(try Queries.episodeLines(db, since: 0, now: Int64.max / 2, limit: 0).count, 0)
+    }
+
     func testMemoryEpisodeSeparatesHolderGrowerAndVictim() throws {
         let db = try Database(path: tempDir(self) + "/a.db")
         let pipeline = try Pipeline(db: db, host: testHost())

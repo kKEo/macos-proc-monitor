@@ -98,6 +98,33 @@ struct Overview: Sendable {
     var activeFindings: Int
 }
 
+/// The report tab's content: the same queries, limits and wording as `pmon report`.
+struct ReportData: Sendable {
+    var host: String
+    var from: Int64, to: Int64
+    var totals: Queries.Totals
+    var timeline: [Queries.TimelinePoint], bucketMs: Int64
+    var offenders: [Queries.Offender]
+    var episodes: [Queries.EpisodeLine]
+    var findings: [Queries.Finding]
+    var background: [Queries.Background]
+    var activeFindings: Int { findings.filter { $0.status == "open" }.count }
+
+    /// Mirrors `ReportPage.render()` in `Sources/pmon/Report.swift`.
+    static func read(_ db: Database, range: TimeRange) throws -> ReportData {
+        let now = msNow(), since = now - range.ms
+        let timeline = try Queries.timeline(db, since: since, now: now)
+        return ReportData(
+            host: try Queries.hostLine(db), from: since, to: now,
+            totals: try Queries.totals(db, since: since, now: now),
+            timeline: timeline.points, bucketMs: timeline.bucketMs,
+            offenders: try Queries.offenders(db, since: since, includeAway: false, limit: 8),
+            episodes: try Queries.episodeLines(db, since: since, now: now),
+            findings: try Queries.findings(db, includeClosed: true, since: since),
+            background: try Queries.background(db, since: since, now: now))
+    }
+}
+
 /// The time ranges the history tabs offer.
 enum TimeRange: String, CaseIterable, Identifiable, Sendable {
     case hour = "1 hour", day = "24 hours", week = "7 days", month = "30 days"
@@ -227,6 +254,18 @@ actor DashboardData {
             background: try Queries.background(db, since: since, now: now),
             episodes: try Queries.episodes(db, since: since, now: now),
             activeFindings: Int(try db.scalarInt("SELECT COUNT(*) FROM finding WHERE status = 'open'") ?? 0))
+    }
+
+    // MARK: Report
+
+    func report(range: TimeRange) throws -> ReportData {
+        try ReportData.read(try open(), range: range)
+    }
+
+    /// The report straight from a database file, outside the actor; for `pmon-menu --report-pdf`.
+    static func reportNow(path: String, range: TimeRange) throws -> ReportData {
+        guard FileManager.default.fileExists(atPath: path) else { throw NoDatabase() }
+        return try ReportData.read(try Database(path: path, readOnly: true), range: range)
     }
 
     // MARK: Slowdowns

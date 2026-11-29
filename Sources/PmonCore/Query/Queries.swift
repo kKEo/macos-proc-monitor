@@ -122,4 +122,41 @@ public enum Queries {
         try db.query("SELECT \(Episode.columns) FROM episode e WHERE COALESCE(e.end_ts, ?) >= ? ORDER BY e.start_ts", [now, since]) { list.append(Episode($0)) }
         return list
     }
+
+    /// The machine in one line: "<model>, <chip> (<p>P+<e>E), <memory> GB"; "This Mac" before the host is recorded.
+    public static func hostLine(_ db: Database) throws -> String {
+        var host = "This Mac"
+        try db.query("SELECT model, chip, p_cores, e_cores, mem_bytes FROM host WHERE host_id = 1") { r in
+            host = "\(r.text(0)), \(r.text(1)) (\(r.int(2))P+\(r.int(3))E), \(r.int(4) >> 30) GB"
+        }
+        return host
+    }
+
+    /// One slowdown as the reports list it: its main cause and what else was going on, in words.
+    public struct EpisodeLine: Sendable, Hashable, Identifiable {
+        public var episode: Episode
+        /// "<app> (<share> %): <what it did>", "in progress" or "no single application".
+        public var cause: String
+        /// The first application that suffered from it, if any.
+        public var victim: String?
+        /// The application in focus, "nobody present", "Low Power Mode", "after wake".
+        public var context: [String]
+        public var id: Int64 { episode.id }
+    }
+
+    /// The slowdowns of the period, newest first, at most `limit`.
+    public static func episodeLines(_ db: Database, since: Int64, now: Int64, limit: Int = 100) throws -> [EpisodeLine] {
+        try episodes(db, since: since, now: now).reversed().prefix(limit).map { e in
+            let blame = try loadBlame(db, episode: e.id)
+            let culprit = blame.first { $0.role == "culprit" && $0.dim == e.dominant }
+            let cause = e.end == nil ? "in progress"
+                : (culprit.map { "\($0.app) (\(Fmt.num($0.share * 100)) %): \(Explain.describe($0))" } ?? "no single application")
+            var context: [String] = []
+            if let f = e.focusApp { context.append("\(f) in focus") }
+            if !e.userPresent { context.append("nobody present") }
+            if e.lowPower { context.append("Low Power Mode") }
+            if e.afterWake { context.append("after wake") }
+            return EpisodeLine(episode: e, cause: cause, victim: blame.first { $0.role == "victim" }?.app, context: context)
+        }
+    }
 }

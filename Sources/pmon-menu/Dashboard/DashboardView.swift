@@ -35,6 +35,7 @@ struct DashboardView: View {
             case .slowdowns: SlowdownsTab(model: model)
             case .findings: FindingsTab(model: model)
             case .apps: AppsTab(model: model)
+            case .report: ReportTab(model: model)
             }
         }
     }
@@ -47,6 +48,20 @@ struct DashboardView: View {
                 }
                 .pickerStyle(.segmented)
                 .help("How much of the recent past the live charts show")
+            } else if model.tab == .report {
+                Picker("Range", selection: $model.reportRange) {
+                    ForEach(TimeRange.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .help("Period the report covers")
+                Menu {
+                    Button("Export PDF…") { if let r = model.report { ReportExport.pdf(r) } }
+                        .disabled(model.report == nil)
+                    Button("Export HTML…") { ReportExport.html(range: model.reportRange, dbPath: model.data.path) }
+                } label: {
+                    Label("Export", systemImage: "square.and.arrow.up")
+                }
+                .help("Save the report as a PDF, or as the HTML page `pmon report` writes")
             } else if model.tab != .findings {
                 Picker("Range", selection: $model.range) {
                     ForEach(TimeRange.allCases) { Text($0.rawValue).tag($0) }

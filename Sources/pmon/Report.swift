@@ -36,12 +36,9 @@ struct ReportPage {
     }
 
     func render() throws -> String {
-        var host = "This Mac"
-        try db.query("SELECT model, chip, p_cores, e_cores, mem_bytes FROM host WHERE host_id = 1") { r in
-            host = "\(r.text(0)), \(r.text(1)) (\(r.int(2))P+\(r.int(3))E), \(r.int(4) >> 30) GB"
-        }
+        let host = try Queries.hostLine(db)
         let totals = try Queries.totals(db, since: since, now: now, includeAway: includeAway)
-        let episodes = try Queries.episodes(db, since: since, now: now)
+        let episodes = try Queries.episodeLines(db, since: since, now: now)
         let offenders = try Queries.offenders(db, since: since, includeAway: includeAway, limit: 8)
         let findings = try Queries.findings(db, includeClosed: true, since: since)
         let background = try Queries.background(db, since: since, now: now)
@@ -154,22 +151,14 @@ struct ReportPage {
         return html + "</div>"
     }
 
-    func episodeTable(_ list: [Episode]) throws -> String {
+    func episodeTable(_ list: [Queries.EpisodeLine]) throws -> String {
         guard !list.isEmpty else { return "<p class=\"empty\">No slowdowns were recorded in this period.</p>" }
         var rows = ""
-        for e in list.reversed().prefix(100) {
-            let end = e.end ?? now
-            let blame = try loadBlame(db, episode: e.id)
-            let cause = blame.first { $0.role == "culprit" && $0.dim == e.dominant }
-            let causeText = e.end == nil ? "in progress" : (cause.map { "\($0.app) (\(Fmt.num($0.share * 100)) %): \(Explain.describe($0))" } ?? "no single application")
-            let victim = blame.first { $0.role == "victim" }.map { "; affected: \($0.app)" } ?? ""
-            var context: [String] = []
-            if let f = e.focusApp { context.append("\(f) in focus") }
-            if !e.userPresent { context.append("nobody present") }
-            if e.lowPower { context.append("Low Power Mode") }
-            if e.afterWake { context.append("after wake") }
+        for line in list {
+            let e = line.episode, end = e.end ?? now
+            let victim = line.victim.map { "; affected: \($0)" } ?? ""
             rows += "<tr><td>\(esc(Fmt.day(e.start))) \(Fmt.clock(e.start))</td><td class=\"n\">\(Fmt.duration(end - e.start))</td><td class=\"n\">\(e.peak)</td>"
-                + "<td>\(esc(Fmt.dimensionNames[e.dominant] ?? e.dominant))</td><td>\(esc(causeText + victim))</td><td class=\"muted\">\(esc(context.joined(separator: ", ")))</td></tr>"
+                + "<td>\(esc(Fmt.dimensionNames[e.dominant] ?? e.dominant))</td><td>\(esc(line.cause + victim))</td><td class=\"muted\">\(esc(line.context.joined(separator: ", ")))</td></tr>"
         }
         return "<table><thead><tr><th>When</th><th class=\"n\">Length</th><th class=\"n\">Peak</th><th>Bottleneck</th><th>Main cause</th><th>Context</th></tr></thead><tbody>\(rows)</tbody></table>"
     }

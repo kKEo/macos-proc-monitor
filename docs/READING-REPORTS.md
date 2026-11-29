@@ -78,9 +78,9 @@ Findings are chronic problems, checked hourly, independent of episodes:
 
 A finding stays "active" while its condition holds and closes by itself a day after it was last seen.
 
-## The HTML report
+## The report
 
-`pmon report --since 7d --open` writes one self-contained file:
+The menu-bar item's **Report (last 7 days)…** opens the report as a tab of the dashboard window, with its own period picker. Its **Export** button saves it as a PDF, or as the HTML page below. From the terminal, `pmon report --since 7d --open` writes the HTML page and opens it in the browser. Both show the same numbers and wording; the HTML page is one self-contained file you can share:
 
 - **Timeline:** the index over time. The line is the average per bucket, the shaded band reaches the peak. Hovering shows the numbers; the table view below the chart lists them.
 - **Top offenders:** apps by sluggish-minutes caused.

@@ -2,8 +2,9 @@ import AppKit
 import PmonCore
 
 // pmon-menu — a menu-bar item showing the live sluggishness index and what is busy right now,
-// and one dashboard window (live charts, history, slowdowns, findings, apps) that every menu entry opens.
-// Read-only: it opens the database the daemon writes, and runs `pmon` only for the HTML report.
+// and one dashboard window (live charts, history, slowdowns, findings, apps, report) that every menu entry opens.
+// Read-only: it opens the database the daemon writes, and runs `pmon` only to export the report as HTML
+// and to install updates.
 
 /// What the menu shows, read from the database in one go.
 struct Snapshot {
@@ -63,12 +64,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     init(dbPath: String) {
         self.dbPath = dbPath
-        // The command-line tool: in the installation's stable directory (Homebrew's versioned Cellar
-        // directory disappears on upgrade), else next to this executable.
-        let stable = Installation.current.toolsDir + "/pmon"
-        pmon = FileManager.default.isExecutableFile(atPath: stable) ? stable
-            : URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
-                .resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("pmon").path
+        pmon = pmonToolPath()
         super.init()
         let menu = NSMenu()
         menu.delegate = self
@@ -138,7 +134,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         action(s.findings == 0 ? "Findings: none…" : "Findings: \(s.findings) active…", #selector(openTab(_:)), key: "f", tag: 3)
         action("Applications…", #selector(openTab(_:)), tag: 4)
         menu.addItem(.separator())
-        action("Open HTML report (last 7 days)", #selector(report))
+        action("Report (last 7 days)…", #selector(openReport), key: "r")
         menu.addItem(.separator())
         addUpdateItems(menu)
         menu.addItem(.separator())
@@ -296,7 +292,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     private var dashboard: DashboardWindow { DashboardWindow.shared(dbPath: dbPath) }
 
     @objc private func openTab(_ sender: NSMenuItem) {
-        dashboard.show([DashboardTab.overview, .live, .slowdowns, .findings, .apps][sender.tag])
+        dashboard.show([DashboardTab.overview, .live, .slowdowns, .findings, .apps, .report][sender.tag])
     }
 
     @objc private func openLive() { dashboard.show(.live) }
@@ -304,14 +300,10 @@ final class MenuController: NSObject, NSMenuDelegate {
     /// The open slowdown if there is one, else the latest.
     @objc private func explain() { dashboard.show(.slowdowns, latestEpisode: true) }
 
-    @objc private func report() {
-        let out = NSTemporaryDirectory() + "pmon-report.html"
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: pmon)
-        p.arguments = ["report", "--since", "7d", "--output", out, "--db", dbPath]
-        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        do { try p.run(); p.waitUntilExit() } catch { dashboard.show(.overview); return }
-        NSWorkspace.shared.open(URL(fileURLWithPath: out))
+    /// The report tab on its default period, as the HTML report it replaces covered.
+    @objc private func openReport() {
+        dashboard.model.reportRange = .week
+        dashboard.show(.report)
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
@@ -327,7 +319,7 @@ while !args.isEmpty {
     switch a {
     case "--db": if !args.isEmpty { dbPath = args.removeFirst() }
     case "--dashboard":
-        // Open the window at launch, optionally on a tab: overview, live, slowdowns, findings, apps.
+        // Open the window at launch, optionally on a tab: overview, live, slowdowns, findings, apps, report.
         // Also accepts episode:<id>, finding:<id> or app:<name> to open with that item selected.
         openAtLaunch = .overview
         if let next = args.first, !next.hasPrefix("--") {
@@ -348,11 +340,20 @@ while !args.isEmpty {
             print("last \(s.lastEpisode.map { "\($0.dominant) \($0.culprit ?? "-")" } ?? "-")")
         } else { print("no database at \(dbPath)") }
         exit(0)
+    case "--report-pdf":
+        // For checking without a display: write the report tab (last 7 days) as a PDF and exit.
+        guard let out = args.first else { print("--report-pdf needs a file name"); exit(2) }
+        let ok = MainActor.assumeIsolated { () -> Bool in
+            guard let report = try? DashboardData.reportNow(path: dbPath, range: .week) else { print("no database at \(dbPath)"); return false }
+            return ReportExport.write(report, pdf: URL(fileURLWithPath: out))
+        }
+        print(ok ? "wrote \(out)" : "could not write \(out)")
+        exit(ok ? 0 : 1)
     case let a where a.hasPrefix("-Apple") || a.hasPrefix("-NS"):
         // System defaults given on the command line, e.g. -AppleInterfaceStyle Dark; AppKit reads them itself.
         if !args.isEmpty { args.removeFirst() }
     default:
-        print("usage: pmon-menu [--db <path>] [--snapshot] [--dashboard [overview|live|slowdowns|findings|apps|episode:<id>|finding:<id>|app:<name>]]")
+        print("usage: pmon-menu [--db <path>] [--snapshot] [--report-pdf <file>] [--dashboard [overview|live|slowdowns|findings|apps|report|episode:<id>|finding:<id>|app:<name>]]")
         exit(2)
     }
 }
