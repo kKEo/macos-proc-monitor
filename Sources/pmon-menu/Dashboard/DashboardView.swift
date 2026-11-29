@@ -9,8 +9,11 @@ struct DashboardView: View {
         NavigationSplitView {
             List(selection: Binding<DashboardTab?>(get: { model.tab }, set: { if let t = $0 { model.tab = t } })) {
                 ForEach(DashboardTab.allCases) { t in
-                    Label(t.title, systemImage: t.symbol).tag(t)
+                    // The tag goes last: a modifier after it (here the badge) hides it from the list,
+                    // and then no row can be selected.
+                    Label(t.title, systemImage: t.symbol)
                         .badge(t == .findings ? model.activeFindings : 0)
+                        .tag(t)
                 }
             }
             .navigationSplitViewColumnWidth(min: 150, ideal: 170, max: 220)
