@@ -11,8 +11,9 @@
 #
 # The Release workflow bumps PmonVersion on master, tags, builds, signs and publishes; see
 # docs/development.md. It releases what is on GitHub's master, so local commits must be pushed first.
+# `start` then pulls the bump commit, so the local code carries the released version as well.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 
@@ -146,6 +147,25 @@ cmd_check() {
     if check_version "$1"; then echo "v${1#v} is free"; else return 1; fi
 }
 
+# The workflow's first job sets PmonVersion on GitHub's master, commits "Release v<version>" and tags it.
+# Wait for that tag and fast-forward the local master, so the code here carries the new version too.
+pull_bump() {
+    local v="$1" tries=0
+    echo "== waiting for the version bump on GitHub"
+    until git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null 2>&1; do
+        tries=$((tries + 1))
+        if [ "$tries" -ge 60 ]; then echo "no tag v$v after 5 minutes; run 'git pull' once the workflow has made it"; return 0; fi
+        sleep 5
+    done
+    if [ "$(git rev-parse --abbrev-ref HEAD)" != master ]; then
+        echo "v$v is tagged; not on master here, so run 'git pull' on master to get the version bump"
+    elif git pull --quiet --ff-only origin master; then
+        echo "local master is at $(git rev-parse --short HEAD), code version $(code_version HEAD)"
+    else
+        echo "could not fast-forward master (local changes in the way?); run 'git pull' to get the version bump"
+    fi
+}
+
 cmd_start() {
     need_gh
     local v="${1:-}"
@@ -174,13 +194,14 @@ cmd_start() {
     out="$(gh workflow run release.yml --ref master -f "version=$v" 2>&1)"
     echo "$out"
     run_id="$(grep -oE 'actions/runs/[0-9]+' <<<"$out" | head -1 | cut -d/ -f3 || true)"
+    # The bump lands within the first minute, long before the build ends: take it now, whatever WATCH says.
+    pull_bump "$v"
     if [ "${WATCH:-1}" = 0 ] || [ -z "$run_id" ]; then
         [ -n "$run_id" ] || echo "follow it with: gh run list --workflow release.yml"
         return
     fi
     gh run watch "$run_id" --exit-status
     echo "== released: $(gh release view "v$v" --json url --jq .url)"
-    echo "run 'git pull' to get the version bump commit"
 }
 
 # Sourcing the file (for tests) defines the functions without running a command.

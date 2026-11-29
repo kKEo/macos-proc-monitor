@@ -80,7 +80,23 @@ brew bottle --merge --write --no-commit "$WORK"/*.bottle.json
 rm -rf "$WORK"
 
 echo "== install from the bottle"
+# The formula downloads the bottle from <bottle-root-url>, which the Release workflow fills only after this
+# script. Put the bottle in Homebrew's download cache under the name the formula expects, so the install
+# below takes it from there, checks it against the formula's sha256 and pours it as a user's Mac would.
+CACHE="$(brew --cache "$TAP/pmon")"
+case "$CACHE" in
+    *.bottle.tar.gz) ;;
+    *) echo "the formula has no bottle for this Mac (cache path: $CACHE)"; exit 1 ;;
+esac
+# The cache file is <hash>--pmon--<version>.<tag>.bottle.tar.gz; the bottle in $OUT is pmon-<version>.<tag>.bottle.tar.gz.
+BOTTLE="$OUT/pmon-${CACHE##*--pmon--}"
+[ -f "$BOTTLE" ] || { echo "no bottle $BOTTLE for the cache path $CACHE"; exit 1; }
+mkdir -p "$(dirname "$CACHE")"
+cp "$BOTTLE" "$CACHE"
 brew uninstall pmon
-brew install "$TAP/pmon"
+LOG="$(mktemp)"
+brew install "$TAP/pmon" 2>&1 | tee "$LOG"
+grep -q 'Pouring .*\.bottle\.tar\.gz' "$LOG" || { echo "pmon was not installed from the bottle"; rm -f "$LOG"; exit 1; }
+rm -f "$LOG"
 brew test "$TAP/pmon"
 grep -A4 '^  bottle do' "$FORMULA"
