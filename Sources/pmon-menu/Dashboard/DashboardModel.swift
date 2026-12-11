@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The dashboard's tabs. Every menu entry opens the one window on one of these.
 enum DashboardTab: String, CaseIterable, Identifiable {
-    case overview, live, slowdowns, findings, apps, report
+    case overview, live, slowdowns, findings, apps, storage, report
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         case .slowdowns: return "Slowdowns"
         case .findings: return "Findings"
         case .apps: return "Apps"
+        case .storage: return "Storage"
         case .report: return "Report"
         }
     }
@@ -23,6 +24,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         case .slowdowns: return "tortoise"
         case .findings: return "exclamationmark.triangle"
         case .apps: return "app.dashed"
+        case .storage: return "internaldrive"
         case .report: return "doc.richtext"
         }
     }
@@ -63,6 +65,20 @@ final class DashboardModel: ObservableObject {
     @Published var apps: [AppSummary] = []
     @Published var selectedApp: Int64? { didSet { if selectedApp != oldValue { loadApp() } } }
     @Published var appDetail: AppDetail?
+
+    // Storage: free space from the database, and the last scan of what takes the space.
+    enum ScanState: Equatable {
+        case idle
+        case running(entries: Int, bytes: Int64)
+        case failed(String)
+    }
+    @Published var capacity: StorageCapacity?
+    @Published var scan: ScanResult?
+    @Published var scanState = ScanState.idle
+    /// The folder shown in the treemap, as names below the scan's root.
+    @Published var scanPath: [String] = []
+    private var scanner: DiskScanner?
+    private var scanCacheDate: Date?
 
     /// True while the window is on screen; nothing is read otherwise.
     var visible = false
@@ -160,6 +176,9 @@ final class DashboardModel: ObservableObject {
                     findings = try await data.findings(includeClosed: closed)
                     if selectedFinding == nil || !findings.contains(where: { $0.id == selectedFinding }) { selectedFinding = findings.first?.id }
                     else if !quiet || findingSeries.isEmpty { loadFindingSeries() }
+                case .storage:
+                    capacity = try await data.capacity(range: range)
+                    loadScanCache()
                 case .apps:
                     apps = try await data.apps(range: range)
                     if selectedApp == nil { selectedApp = apps.first?.id } else if !quiet { loadApp() }
@@ -172,6 +191,53 @@ final class DashboardModel: ObservableObject {
             }
         }
     }
+
+    // MARK: Storage scan
+
+    /// Read the kept scan when there is a newer one than the one shown (the CLI may have written it).
+    private func loadScanCache() {
+        if case .running = scanState { return }
+        let date = (try? FileManager.default.attributesOfItem(atPath: ScanCache.path))?[.modificationDate] as? Date
+        guard date != scanCacheDate || (scan == nil && date != nil) else { return }
+        scanCacheDate = date
+        Task {
+            let loaded = await Task.detached(priority: .utility) { ScanCache.load() }.value
+            if let loaded { scan = loaded; scanPath = [] }
+        }
+    }
+
+    /// Scan the configured folder in the background at utility priority; the result replaces the kept one.
+    func startScan() {
+        if case .running = scanState { return }
+        let settings = ((try? Config.load()) ?? Config()).storage
+        let scanner = DiskScanner(root: settings.scanRoot, options: settings.scanOptions)
+        self.scanner = scanner
+        scanState = .running(entries: 0, bytes: 0)
+        Task {
+            let outcome: Result<ScanResult, Error> = await Task.detached(priority: .utility) {
+                Result {
+                    let r = try scanner.run { p in
+                        Task { @MainActor [weak self] in
+                            if case .running = self?.scanState { self?.scanState = .running(entries: p.entries, bytes: p.bytes) }
+                        }
+                    }
+                    try? PmonPaths.ensureSupportDir()
+                    try? ScanCache.save(r)
+                    return r
+                }
+            }.value
+            self.scanner = nil
+            switch outcome {
+            case .success(let r):
+                scan = r; scanPath = []; scanState = .idle
+                scanCacheDate = (try? FileManager.default.attributesOfItem(atPath: ScanCache.path))?[.modificationDate] as? Date
+            case .failure(ScanError.cancelled): scanState = .idle
+            case .failure(let e): scanState = .failed("\(e)")
+            }
+        }
+    }
+
+    func stopScan() { scanner?.cancel() }
 
     private func loadEpisode() {
         guard let id = selectedEpisode else { episodeDetail = nil; return }

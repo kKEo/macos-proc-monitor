@@ -133,6 +133,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         action("Slowdowns…", #selector(openTab(_:)), tag: 2)
         action(s.findings == 0 ? "Findings: none…" : "Findings: \(s.findings) active…", #selector(openTab(_:)), key: "f", tag: 3)
         action("Applications…", #selector(openTab(_:)), tag: 4)
+        action("Storage…", #selector(openTab(_:)), tag: 6)
         menu.addItem(.separator())
         action("Report (last 7 days)…", #selector(openReport), key: "r")
         menu.addItem(.separator())
@@ -292,7 +293,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     private var dashboard: DashboardWindow { DashboardWindow.shared(dbPath: dbPath) }
 
     @objc private func openTab(_ sender: NSMenuItem) {
-        dashboard.show([DashboardTab.overview, .live, .slowdowns, .findings, .apps, .report][sender.tag])
+        dashboard.show([DashboardTab.overview, .live, .slowdowns, .findings, .apps, .report, .storage][sender.tag])
     }
 
     @objc private func openLive() { dashboard.show(.live) }
@@ -319,7 +320,7 @@ while !args.isEmpty {
     switch a {
     case "--db": if !args.isEmpty { dbPath = args.removeFirst() }
     case "--dashboard":
-        // Open the window at launch, optionally on a tab: overview, live, slowdowns, findings, apps, report.
+        // Open the window at launch, optionally on a tab: overview, live, slowdowns, findings, apps, storage, report.
         // Also accepts episode:<id>, finding:<id> or app:<name> to open with that item selected.
         openAtLaunch = .overview
         if let next = args.first, !next.hasPrefix("--") {
@@ -353,7 +354,7 @@ while !args.isEmpty {
         // System defaults given on the command line, e.g. -AppleInterfaceStyle Dark; AppKit reads them itself.
         if !args.isEmpty { args.removeFirst() }
     default:
-        print("usage: pmon-menu [--db <path>] [--snapshot] [--report-pdf <file>] [--dashboard [overview|live|slowdowns|findings|apps|report|episode:<id>|finding:<id>|app:<name>]]")
+        print("usage: pmon-menu [--db <path>] [--snapshot] [--report-pdf <file>] [--dashboard [overview|live|slowdowns|findings|apps|storage|report|episode:<id>|finding:<id>|app:<name>]]")
         exit(2)
     }
 }

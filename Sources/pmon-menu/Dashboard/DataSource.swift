@@ -139,6 +139,14 @@ enum TimeRange: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Free space now, over the selected range, and where it is heading.
+struct StorageCapacity: Sendable {
+    var latest: CapacityPoint?
+    var series: [CapacityPoint]
+    /// From the last seven days, whatever range is shown.
+    var forecast: Capacity.Forecast?
+}
+
 struct NoDatabase: Error {}
 
 /// Owns the one read-only connection. The statement cache is not thread-safe, so every query
@@ -269,6 +277,26 @@ actor DashboardData {
     }
 
     // MARK: Slowdowns
+
+    /// Free space of the system volume. A database written by an older daemon has neither the hourly
+    /// rollup nor purgeable space; then the raw samples alone are used.
+    func capacity(range: TimeRange) throws -> StorageCapacity {
+        let db = try open(), now = msNow()
+        func legacy(since: Int64) -> [CapacityPoint] {
+            var out: [CapacityPoint] = []
+            try? db.query("""
+                SELECT MAX(s.ts), v.total, v.free FROM volume_sample v JOIN sample s USING (sample_id)
+                WHERE v.mount = '/' AND s.ts > ? GROUP BY s.ts / 600000 ORDER BY 1
+                """, [since]) { out.append(CapacityPoint(ts: $0.int(0), total: $0.int(1), free: $0.int(2))) }
+            return out
+        }
+        let series = (try? Capacity.series(db, since: now - range.ms, now: now)) ?? legacy(since: now - range.ms)
+        let week = (try? Capacity.series(db, since: now - 7 * Capacity.day, now: now)) ?? legacy(since: now - 7 * Capacity.day)
+        // Free space is read directly as well: it is the one number that must be current.
+        let live = SlowCollector().collect().volumes.first { $0.mount == "/" }
+            .map { CapacityPoint(ts: now, total: Int64($0.total), free: Int64($0.free), freeImportant: $0.freeImportant.map(Int64.init)) }
+        return StorageCapacity(latest: live ?? series.last, series: series, forecast: Capacity.forecast(week))
+    }
 
     func episodes(range: TimeRange) throws -> [EpisodeRow] {
         let db = try open()

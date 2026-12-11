@@ -38,6 +38,7 @@ struct DashboardView: View {
             case .slowdowns: SlowdownsTab(model: model)
             case .findings: FindingsTab(model: model)
             case .apps: AppsTab(model: model)
+            case .storage: StorageTab(model: model)
             case .report: ReportTab(model: model)
             }
         }
@@ -70,7 +71,16 @@ struct DashboardView: View {
                     ForEach(TimeRange.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .help("Period the charts and lists cover")
+                .help(model.tab == .storage ? "Period the free-space chart covers" : "Period the charts and lists cover")
+            }
+            if model.tab == .storage {
+                if case .running = model.scanState {
+                    Button { model.stopScan() } label: { Label("Stop", systemImage: "stop.fill") }
+                        .help("Stop the scan; the previous result is kept")
+                } else {
+                    Button { model.startScan() } label: { Label("Scan", systemImage: "magnifyingglass") }
+                        .help("Measure what takes the space. About a minute for a home folder; pmon deletes nothing.")
+                }
             }
             Button { model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .help("Read the database again")
