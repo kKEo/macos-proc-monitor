@@ -32,6 +32,22 @@ jobs:
       - name: Build the book
         run: mdbook build
 
+  scripts:
+    name: Release scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      # Not blocking yet: a red CI run stops `make release`, and this lint has not passed on the runner
+      # once. Remove continue-on-error after its first clean run.
+      - name: shellcheck
+        continue-on-error: true
+        run: shellcheck -x -P SCRIPTDIR --severity=warning Support/*.sh Support/tests/*.sh
+
+      - name: Version arithmetic
+        run: Support/tests/releases_test.sh
+
   test:
     name: Build and test
     # Apple Silicon runner with Xcode 16 (the package needs Swift 6 tools and macOS 14+).

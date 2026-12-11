@@ -15,13 +15,23 @@ cd "$(dirname "$0")/.."
 IDENTITY="${SIGN_IDENTITY:--}"
 TOOLS=(pmon pmond pmon-menu pmon-helper)
 
+# Run a command showing only its last line, or all of its output when it fails.
+quiet() {
+    local log status=0
+    log="$(mktemp)"
+    "$@" >"$log" 2>&1 || status=$?
+    if [ "$status" = 0 ]; then tail -1 "$log"; else cat "$log"; fi
+    rm -f "$log"
+    return "$status"
+}
+
 if [ "${SKIP_TESTS:-0}" != "1" ]; then
     echo "== tests"
-    swift test 2>&1 | tail -1
+    quiet swift test
 fi
 
 echo "== release build"
-swift build -c release 2>&1 | tail -1
+quiet swift build -c release
 BIN=".build/release"
 VERSION="$("$BIN/pmon" --version)"
 STAGE="dist/pmon-$VERSION"

@@ -1,8 +1,10 @@
 name: Release
 
 # Two ways to release:
-#   • Actions › Release › Run workflow, with a version such as 0.2.0: bumps PmonVersion on master,
-#     commits, tags v0.2.0, then builds, tests, signs, notarises and publishes the release.
+#   • Actions › Release › Run workflow (or `make release`), with a version such as 0.2.0: builds, tests,
+#     signs and notarises the commit the run was started on with that version, and only then commits
+#     PmonVersion to master, tags v0.2.0 and publishes the release. A run that fails before that point
+#     leaves no commit and no tag, so the version stays free.
 #   • Push a tag such as v0.2.0 yourself: the same build and publish. The binaries take their version
 #     from the tag; when PmonVersion in the code differs, the run warns and the code is left as it is.
 #
@@ -29,82 +31,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    name: Bump version and tag
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: master
-          fetch-depth: 0
-
-      - name: Check the version
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::'$VERSION' is not a version such as 0.2.0 or 0.2.0-rc.1"; exit 1
-          fi
-          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
-            echo "::error::tag v$VERSION already exists"; exit 1
-          fi
-
-      - name: Bump PmonVersion, commit and tag
-        id: tag
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          file=Sources/PmonCore/Config/Config.swift
-          sed -i -E "s/(public static let string = )\"[^\"]*\"/\1\"$VERSION\"/" "$file"
-          grep -q "public static let string = \"$VERSION\"" "$file" || { echo "::error::could not set the version in $file"; exit 1; }
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet; then
-            git commit -am "Release v$VERSION"
-          fi
-          git tag -a "v$VERSION" -m "pmon $VERSION"
-          git push origin HEAD:master "v$VERSION"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-
   release:
     name: Build, sign and publish
-    needs: prepare
-    # Runs after `prepare` for a manual release, and on its own for a pushed tag.
-    if: always() && (needs.prepare.result == 'success' || (github.event_name == 'push' && needs.prepare.result == 'skipped'))
     runs-on: macos-15
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     env:
-      TAG: ${{ needs.prepare.outputs.tag || github.ref_name }}
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
+      # The commit the run was started on (a manual release) or the pushed tag: never a newer master.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
           fetch-depth: 0
 
       - name: Toolchain
         run: swift --version
 
-      - name: Take the version from a pushed tag
-        if: github.event_name == 'push'
+      - name: Decide the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          version="${TAG#v}"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::tag $TAG is not a version such as v0.2.0 or v0.2.0-rc.1"; exit 1
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            version="$INPUT_VERSION"
+            if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+              echo "::error::start the release on $DEFAULT_BRANCH, not on $GITHUB_REF_NAME"; exit 1
+            fi
+          else
+            version="${GITHUB_REF_NAME#v}"
           fi
-          file=Sources/PmonCore/Config/Config.swift
-          code="$(sed -nE 's/.*public static let string = "([^"]*)".*/\1/p' "$file")"
-          if [ "$code" != "$version" ]; then
-            sed -i '' -E "s/(public static let string = )\"[^\"]*\"/\1\"$version\"/" "$file"
+          if ! Support/version.sh valid "$version"; then
+            echo "::error::'$version' is not a version such as 0.2.0 or 0.2.0-rc.1"; exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            # Taken, unless this is a re-run of a release that failed after tagging: then the tag sits on
+            # this commit or on the version commit made from it, and the run finishes that release.
+            git fetch --quiet origin "refs/tags/v$version:refs/tags/v$version"
+            head="$(git rev-parse HEAD)"
+            if [ "$(git rev-parse "v$version^{commit}")" = "$head" ] || [ "$(git rev-parse "v$version^{commit}^")" = "$head" ]; then
+              echo "::notice::v$version was tagged by an earlier attempt of this release; finishing it"
+              echo "tagged=1" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::tag v$version already exists"; exit 1
+            fi
+          fi
+          code="$(Support/version.sh get)"
+          Support/version.sh set "$version"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$code" != "$version" ]; then
             echo "::warning::PmonVersion in the code is $code; building $version from the tag. Run the Release workflow instead of pushing tags to keep the code in step."
           fi
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
       - name: Import the signing certificate
         if: env.MACOS_CERTIFICATE != ''
@@ -135,14 +118,30 @@ jobs:
           fi
           Support/release.sh
 
-      - name: Check that the tag matches the built version
+      - name: Check that the built version is the one to release
         run: |
           version="$(.build/release/pmon --version)"
           if [ "v$version" != "$TAG" ]; then
-            echo "::error::tag $TAG does not match the version in the code ($version); update PmonVersion in Sources/PmonCore/Config/Config.swift"
+            echo "::error::the binaries report $version, the release is $TAG; see Support/version.sh"
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Only now, with the build and the tests behind, does the version reach the branch and get its tag.
+      - name: Commit the version and tag
+        if: github.event_name == 'workflow_dispatch' && steps.version.outputs.tagged != '1'
+        run: |
+          file="$(Support/version.sh file)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- "$file"; then
+            git commit -m "Release $TAG" -- "$file"
+          fi
+          git tag -a "$TAG" -m "pmon $VERSION"
+          if ! git push --atomic origin "HEAD:refs/heads/$GITHUB_REF_NAME" "$TAG"; then
+            echo "::error::could not push the version commit and $TAG: $GITHUB_REF_NAME has moved since this release was started, or the tag was taken meanwhile. Nothing was released; start the release again."
+            exit 1
+          fi
 
       - name: Write the release notes
         run: |
@@ -189,14 +188,14 @@ jobs:
 
   homebrew:
     name: Homebrew formula and bottle
-    needs: [prepare, release]
-    # After every successful release; skipped (with a notice) for pre-releases or without HOMEBREW_TAP_TOKEN,
-    # a token that can push to kKEo/homebrew-tap (fine-grained, that repository only, Contents: read and write).
-    if: always() && needs.release.result == 'success'
+    needs: release
+    # After every successful release; skipped with a notice for pre-releases, and with a warning without
+    # HOMEBREW_TAP_TOKEN, a token that can push to kKEo/homebrew-tap (fine-grained, that repository only,
+    # Contents: read and write).
     runs-on: macos-15
     timeout-minutes: 30
     env:
-      TAG: ${{ needs.prepare.outputs.tag || github.ref_name }}
+      TAG: ${{ needs.release.outputs.tag }}
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -206,7 +205,9 @@ jobs:
           version="${TAG#v}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           if [ -z "$TAP_TOKEN" ]; then
-            echo "::notice::HOMEBREW_TAP_TOKEN is not set; the Homebrew formula is not updated"
+            # A warning, not a notice: the run stays green, and Homebrew users would stay on the old version.
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set; $TAG was NOT published to Homebrew"
+            echo "**$TAG was not published to Homebrew**: the HOMEBREW_TAP_TOKEN secret is not set. Set it and re-run this job." >> "$GITHUB_STEP_SUMMARY"
             echo "skip=1" >> "$GITHUB_OUTPUT"
           elif [[ "$version" == *-* ]]; then
             echo "::notice::$TAG is a pre-release; the Homebrew formula stays on the latest release"

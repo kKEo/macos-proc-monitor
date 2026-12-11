@@ -1,0 +1,30 @@
+# How pmon is released; read by Support/releases.sh, Support/version.sh and Support/verify_release.py.
+# See docs/development.md, "Releasing".
+name = "pmon"
+repo = "kKEo/macos-proc-monitor"
+branch = "master"
+tag_prefix = "v"
+version_file = "Sources/PmonCore/Config/Config.swift"
+version_pattern = 'public static let string = "{version}"'
+ci_workflow = "ci.yml"
+release_workflow = "release.yml"
+
+[release]
+archive = "pmon-{version}.tar.gz"
+checksum = "pmon-{version}.tar.gz.sha256"
+archive_contains = ["pmon-{version}/bin/pmon", "pmon-{version}/bin/pmond", "pmon-{version}/bin/pmon-menu", "pmon-{version}/bin/pmon-helper", "pmon-{version}/install.sh"]
+required_steps = ["Publish"]
+
+[homebrew]
+tap = "kKEo/homebrew-tap"
+formula = "pmon"
+source = "Support/homebrew/pmon.rb"
+bottles = true
+bottle_tag = "arm64_sonoma"
+any_skip_relocation = true
+binaries = ["pmon", "pmond", "pmon-menu", "pmon-helper"]
+version_binary = "pmon"
+codesign = true
+job = "Homebrew"
+publish_step = "Push the formula"
+prereleases = false

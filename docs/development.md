@@ -5,6 +5,7 @@ swift build
 swift test                    # 150+ tests; a few start short-lived child processes
 Support/release.sh            # release build, optional signing and notarisation, tarball in dist/
 Support/homebrew.sh           # Homebrew formula and bottle for a release (see Releasing)
+Support/tests/releases_test.sh  # tests of the release scripts' version arithmetic
 ```
 
 GitHub Actions runs the build and the tests on every push to `master` and every pull request (`.github/workflows/ci.yml`), and attaches the packaged tarball to the run.
@@ -13,10 +14,22 @@ GitHub Actions runs the build and the tests on every push to `master` and every 
 
 Releases are made by `.github/workflows/release.yml`; nothing needs to run on a Mac.
 
-1. Run `make release` to release the next patch version, `make release BUMP=minor` (or `major`) for a bigger step, or `make release VERSION=0.2.0` for an exact one (`0.2.0-rc.1` makes a pre-release). It checks that `master` is pushed and the version is not tagged or released yet, asks for confirmation, starts the workflow, pulls the version bump commit into your local `master` as soon as the workflow has made it, and follows the run to the end; `WATCH=0` returns at once, `DRY_RUN=1` only runs the checks, `YES=1` skips the question. The same can be done in GitHub: **Actions › Release › Run workflow**.
-2. The workflow sets `PmonVersion` in `Sources/PmonCore/Config/Config.swift`, commits `Release v0.2.0` to `master` and tags `v0.2.0`.
-3. It then builds, runs the tests, signs, notarises when it can, and publishes a GitHub release with the tarball, its SHA-256, install instructions and notes generated from the merged changes.
-4. Last, for a release that is not a pre-release, it updates Homebrew: `Support/homebrew.sh` writes `Support/homebrew/pmon.rb` with the new url and SHA-256 into the tap, builds a bottle, installs and tests it, the bottle is attached to the release, and the formula is pushed to [kKEo/homebrew-tap](https://github.com/kKEo/homebrew-tap). This step needs the `HOMEBREW_TAP_TOKEN` secret below and is skipped with a notice without it.
+1. Run `make release` to release the next patch version, `make release BUMP=minor` (or `major`) for a bigger step, or `make release VERSION=0.2.0` for an exact one (`0.2.0-rc.1` makes a pre-release). It checks that `master` is pushed, that the version is not tagged or released yet and that CI passed for the commit, asks for confirmation, starts the workflow and follows the run to the end; then it pulls the version commit into your local `master` and verifies the published release (step 5). `WATCH=0` returns at once, `DRY_RUN=1` only runs the checks, `YES=1` skips the question (needed where there is no terminal to ask on; otherwise it refuses), `CI=0` releases a commit without a green CI run. The same can be started in GitHub: **Actions › Release › Run workflow**.
+2. The workflow takes the commit it was started on, sets `PmonVersion` (`Support/version.sh`), builds, runs the tests, signs, and notarises when it can.
+3. Only then does it commit `Release v0.2.0` to `master`, tag `v0.2.0`, and publish a GitHub release with the tarball, its SHA-256, install instructions and notes generated from the merged changes.
+4. Last, for a release that is not a pre-release, it updates Homebrew: `Support/homebrew.sh` writes `Support/homebrew/pmon.rb` with the new url and SHA-256 into the tap, builds a bottle, installs and tests it, the bottle is attached to the release, and the formula is pushed to [kKEo/homebrew-tap](https://github.com/kKEo/homebrew-tap). This step needs the `HOMEBREW_TAP_TOKEN` secret below; without it the step is skipped and the run carries a warning.
+5. `make verify-release` (`Support/verify_release.py`, run by `make release` at the end) checks what was published rather than the colour of the run: the release files and checksums, the formula and bottle in the tap, and that the Homebrew job really published.
+
+### When a release fails
+
+| What happened | State | What to do |
+|---|---|---|
+| The run failed while building, testing or signing | No commit, no tag: the version is still free | Fix the cause, push, `make release` again |
+| The version commit could not be pushed (`master` moved during the run) | Nothing released | `make release` again |
+| The run failed after tagging (publishing, or the Homebrew job) | `make releases` shows "tag only, no release", or the release lacks its bottle | Fix the cause (usually a secret) and re-run the failed jobs: `gh run rerun <run-id> --failed`. A re-run recognises its own tag and finishes the release |
+| A release is published but broken | Users can install it | Release a fixed patch version; do not move or delete a published tag, since Homebrew and the update check have already seen it |
+
+The project's release settings are in `.release.toml`: the release branch, where the version sits in the code, the workflows, what a release must contain, and the tap. `Support/releases.sh`, `Support/version.sh` and `Support/verify_release.py` read it and hold nothing specific to pmon; they come from the `release-kit` plugin.
 
 `make` alone lists the targets. The other release targets:
 
@@ -26,8 +39,9 @@ Releases are made by `.github/workflows/release.yml`; nothing needs to run on a 
 | `make last-release` | The latest release, and a newer pre-release if there is one |
 | `make next-version [BUMP=minor]` | The version `make release` would pick: the latest tag bumped by one step (a pre-release such as `0.3.0-rc.1` steps to `0.3.0`); the version in the code when nothing is tagged yet or when it is already ahead |
 | `make check VERSION=0.2.0` | Whether that version is free: not tagged on GitHub, not released, no stale local tag |
+| `make verify-release [VERSION=0.2.0]` | Checks a published release end to end (the latest by default); reads only |
 
-Pushing a tag by hand (`git tag v0.2.0 && git push origin v0.2.0`) runs step 3 alone. The binaries then take their version from the tag; if `PmonVersion` in the code differs, the run warns and the code is not changed, so prefer the workflow.
+Pushing a tag by hand (`git tag v0.2.0 && git push origin v0.2.0`) builds and publishes that tag without a version commit. The binaries then take their version from the tag; if `PmonVersion` in the code differs, the run warns and the code is not changed, so prefer the workflow.
 
 Signing and notarisation switch on when these repository secrets exist (Settings › Secrets and variables › Actions):
 
