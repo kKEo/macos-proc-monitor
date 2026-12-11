@@ -32,6 +32,32 @@ public enum PmonPaths {
     }
 }
 
+/// Settings of the on-demand disk-space scan (`pmon disk --scan`, the dashboard's Storage tab).
+public struct StorageConfig: Codable, Equatable, Sendable {
+    /// Folder to scan. `~` is the home folder; `/` scans the whole data volume.
+    public var scanRoot = "~"
+    /// Downloads and build output unchanged for this many days count as stale; large files after twice as long.
+    public var staleDays = 90.0
+    /// A cleanup spot is reported when it holds at least this much.
+    public var minSpotMB = 100.0
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        scanRoot = try c.decodeIfPresent(String.self, forKey: .scanRoot) ?? scanRoot
+        staleDays = try c.decodeIfPresent(Double.self, forKey: .staleDays) ?? staleDays
+        minSpotMB = try c.decodeIfPresent(Double.self, forKey: .minSpotMB) ?? minSpotMB
+    }
+
+    public var scanOptions: ScanOptions {
+        var o = ScanOptions()
+        o.rules.staleDays = staleDays; o.rules.minSpotMB = minSpotMB
+        return o
+    }
+}
+
 /// User-tunable settings. Every field has a default, so a missing or partial file is fine.
 public struct Config: Codable, Equatable, Sendable {
     public var systemIntervalSeconds: Double = 5
@@ -55,6 +81,8 @@ public struct Config: Codable, Equatable, Sendable {
     public var notifications = NotifyConfig()
     /// Checks for newer releases on GitHub.
     public var updates = UpdateConfig()
+    /// Disk-space scans: what is scanned and what counts as a cleanup spot.
+    public var storage = StorageConfig()
 
     public init() {}
 
@@ -74,6 +102,7 @@ public struct Config: Codable, Equatable, Sendable {
         helperSocket = try c.decodeIfPresent(String.self, forKey: .helperSocket) ?? d.helperSocket
         notifications = try c.decodeIfPresent(NotifyConfig.self, forKey: .notifications) ?? d.notifications
         updates = try c.decodeIfPresent(UpdateConfig.self, forKey: .updates) ?? d.updates
+        storage = try c.decodeIfPresent(StorageConfig.self, forKey: .storage) ?? d.storage
     }
 
     /// Load from `path`; a missing file yields the defaults, a malformed one is an error.
