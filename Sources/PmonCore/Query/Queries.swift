@@ -101,7 +101,8 @@ public enum Queries {
             let unit = metric == "CPU" ? " % of a core" : " MB"
             return "\(f.app) is far above its usual \(metric): \(n("value"))\(unit) in the last hour, normally under \(n("usual_p95"))."
         case "crash_loop": return "\(f.app) crashed \(n("crashes_in_hour")) times within an hour."
-        case "disk_nearly_full": return "The system volume has \(n("free_gb", 1)) GB free (\(n("free_pct", 1)) %). A nearly full disk slows writes and leaves little room for swap."
+        case "disk_nearly_full": return "The system volume has \(n("free_gb", 1)) GB free (\(n("free_pct", 1)) %). A nearly full disk slows writes and leaves little room for swap. `pmon disk` shows what takes the space."
+        case "disk_filling": return "The disk is filling up: free space fell by \(n("gb_per_day", 1)) GB a day over the last \(n("over_days", 1)) days. At this rate the \(n("free_gb", 1)) GB left are gone in about \(n("days_left", 1)) days. `pmon disk` shows what takes the space."
         default: return "\(f.app): \(f.kind)"
         }
     }

@@ -142,11 +142,13 @@ public struct SlowCollector: Collector {
 
     public func collect() -> SlowReading {
         var r = SlowReading()
-        let keys: [URLResourceKey] = [.volumeTotalCapacityKey, .volumeAvailableCapacityKey, .volumeIsLocalKey]
+        let keys: [URLResourceKey] = [.volumeTotalCapacityKey, .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey, .volumeIsLocalKey]
         for url in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? [] {
             guard let v = try? url.resourceValues(forKeys: Set(keys)), v.volumeIsLocal == true,
                   let total = v.volumeTotalCapacity, let free = v.volumeAvailableCapacity, total > 0 else { continue }
-            r.volumes.append(VolumeReading(mount: url.path, total: UInt64(total), free: UInt64(free)))
+            // "Important usage" is zero on volumes that do not report it; it is never below plain free space.
+            let important = v.volumeAvailableCapacityForImportantUsage.flatMap { $0 >= Int64(free) ? UInt64($0) : nil }
+            r.volumes.append(VolumeReading(mount: url.path, total: UInt64(total), free: UInt64(free), freeImportant: important))
         }
         let blob = IOPSCopyPowerSourcesInfo().takeRetainedValue()
         let providing = IOPSGetProvidingPowerSourceType(blob).takeUnretainedValue() as String

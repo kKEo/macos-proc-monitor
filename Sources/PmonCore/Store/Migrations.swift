@@ -41,6 +41,23 @@ public enum Migrations {
             ALTER TABLE sys_sample ADD COLUMN disk_probe_ms REAL;
             CREATE INDEX capture_episode ON capture(episode_id);
             """),
+        // 8: disk space as a trend: free space counting purgeable data, and an hourly rollup per
+        //    volume that outlives the raw samples. The rollup starts with what the raw samples still hold.
+        (8, """
+            ALTER TABLE volume_sample ADD COLUMN free_important INTEGER;
+            CREATE TABLE volume_rollup_1h (
+              bucket_ts INTEGER NOT NULL, mount TEXT NOT NULL, total INTEGER, free_min INTEGER, free_last INTEGER,
+              free_important_last INTEGER,
+              PRIMARY KEY (bucket_ts, mount)
+            ) WITHOUT ROWID;
+            INSERT INTO volume_rollup_1h (bucket_ts, mount, total, free_min)
+              SELECT (s.ts / 3600000) * 3600000, v.mount, MAX(v.total), MIN(v.free)
+              FROM volume_sample v JOIN sample s USING (sample_id) GROUP BY 1, 2;
+            UPDATE volume_rollup_1h SET free_last = (
+              SELECT v.free FROM volume_sample v JOIN sample s USING (sample_id)
+              WHERE v.mount = volume_rollup_1h.mount AND s.ts >= bucket_ts AND s.ts < bucket_ts + 3600000
+              ORDER BY s.ts DESC LIMIT 1);
+            """),
     ]
 
     public static var latestVersion: Int { steps.last!.version }

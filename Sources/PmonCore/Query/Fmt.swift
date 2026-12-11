@@ -4,6 +4,13 @@ import Foundation
 public enum Fmt {
     public static func num(_ v: Double, _ digits: Int = 0) -> String { String(format: "%.\(digits)f", v) }
     public static func size(mb: Double) -> String { mb >= 1024 ? num(mb / 1024, 1) + " GB" : num(mb) + " MB" }
+    /// A file or disk size. Decimal units, as Finder and System Settings show them, so the numbers can be compared.
+    public static func bytes(_ b: Int64) -> String {
+        let v = Double(b)
+        if v >= 1e9 { return num(v / 1e9, v >= 1e11 ? 0 : 1) + " GB" }
+        if v >= 1e6 { return num(v / 1e6) + " MB" }
+        return num(v / 1e3) + " KB"
+    }
     public static func duration(_ ms: Int64) -> String {
         let s = Double(ms) / 1000
         if s < 90 { return num(s) + " s" }

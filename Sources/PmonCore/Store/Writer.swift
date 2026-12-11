@@ -121,8 +121,8 @@ struct Writer {
 
     func insertVolumes(sampleId: Int64, _ volumes: [VolumeReading]) throws {
         for v in volumes {
-            try db.run("INSERT OR REPLACE INTO volume_sample (sample_id, mount, total, free) VALUES (?, ?, ?, ?)",
-                       [sampleId, v.mount, v.total, v.free])
+            try db.run("INSERT OR REPLACE INTO volume_sample (sample_id, mount, total, free, free_important) VALUES (?, ?, ?, ?, ?)",
+                       [sampleId, v.mount, v.total, v.free, v.freeImportant])
         }
     }
 }

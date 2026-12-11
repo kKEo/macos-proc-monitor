@@ -455,7 +455,7 @@ public final class Pipeline {
                                  "thermal": "Thermal throttling", "gpu": "GPU saturation", "ui": "An unresponsive app"]
     static let findingNames = ["leak_suspect": "possible memory leak", "runaway_cpu": "runaway background process",
                                "wakeup_storm": "wakeup storm", "disk_writer": "heavy background disk writer",
-                               "anomaly": "unusual activity", "crash_loop": "crash loop", "disk_nearly_full": "disk nearly full"]
+                               "anomaly": "unusual activity", "crash_loop": "crash loop", "disk_nearly_full": "disk nearly full", "disk_filling": "disk filling up"]
 
     /// The app that used most CPU (or holds most memory) among readable processes in the latest sweep.
     private func busiestApp(memory: Bool) throws -> String? {

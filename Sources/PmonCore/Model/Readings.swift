@@ -81,7 +81,11 @@ public struct SystemReading: Codable, Equatable, Sendable {
 public struct VolumeReading: Codable, Equatable, Sendable {
     public var mount: String
     public var total: UInt64, free: UInt64
-    public init(mount: String, total: UInt64, free: UInt64) { self.mount = mount; self.total = total; self.free = free }
+    /// Free space counting what macOS can purge on demand (caches, local snapshots). Nil when not reported.
+    public var freeImportant: UInt64?
+    public init(mount: String, total: UInt64, free: UInt64, freeImportant: UInt64? = nil) {
+        self.mount = mount; self.total = total; self.free = free; self.freeImportant = freeImportant
+    }
 }
 
 /// Slow-tier readings; the latest one is carried forward onto every system sample.

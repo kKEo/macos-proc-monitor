@@ -12,6 +12,7 @@ import Foundation
 /// | anomaly | an hour at over 3x the app's own 95th percentile (and above an absolute floor) |
 /// | crash_loop | three or more crash reports for the same app within an hour |
 /// | disk_nearly_full | under 10 % free on the system volume (attached to "This Mac") |
+/// | disk_filling | free space falling by 1 GB a day or more, and gone within 7 days at that rate |
 struct Findings {
     let db: Database
     var leakHours = 6, leakR2 = 0.8, leakGrowthBytes = 200.0 * 1_048_576
@@ -21,6 +22,7 @@ struct Findings {
     var anomalyFactor = 3.0, anomalyMinSamples = 24
     var crashLoopCrashes = 3
     var diskFreeWarnPct = 10.0
+    var diskFillingDays = 7.0, diskFillingBytesPerDay = 1_073_741_824.0
     /// Open findings not seen again for this long are closed.
     var closeAfterMs: Int64 = 86_400_000
 
@@ -173,7 +175,15 @@ struct Findings {
             let pct = Double(r.int(1)) / Double(max(r.int(0), 1)) * 100
             guard pct < diskFreeWarnPct else { return }
             hits.append(Hit(kind: "disk_nearly_full", appId: machineApp, severity: pct < 5 ? 2 : 1,
-                            evidence: ["free_gb": round1(Double(r.int(1)) / 1_073_741_824), "free_pct": round1(pct)], firstTs: now))
+                            evidence: ["free_gb": round1(Double(r.int(1)) / 1e9), "free_pct": round1(pct)], firstTs: now))
+        }
+        // Filling up: the trend of the last week says the volume is full within days.
+        let series = try Capacity.series(db, mount: "/", since: now - 7 * 86_400_000, now: now)
+        if let f = Capacity.forecast(series), let days = f.daysUntilFull, days <= diskFillingDays, -f.bytesPerDay >= diskFillingBytesPerDay {
+            hits.append(Hit(kind: "disk_filling", appId: machineApp, severity: days <= 2 ? 2 : 1,
+                            evidence: ["days_left": round1(days), "gb_per_day": round1(-f.bytesPerDay / 1e9),
+                                       "free_gb": round1(Double(series.last?.free ?? 0) / 1e9), "over_days": round1(f.spanDays)],
+                            firstTs: now))
         }
         return hits
     }

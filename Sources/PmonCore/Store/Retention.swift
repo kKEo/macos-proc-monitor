@@ -58,6 +58,7 @@ struct Retention {
         try db.run("DELETE FROM app_rollup_1m WHERE bucket_ts < ?", [now - Int64(policy.minuteRollupDays * Double(day))])
         try db.run("DELETE FROM sys_rollup_1h WHERE bucket_ts < ?", [now - Int64(policy.hourRollupDays * Double(day))])
         try db.run("DELETE FROM app_rollup_1h WHERE bucket_ts < ?", [now - Int64(policy.hourRollupDays * Double(day))])
+        try db.run("DELETE FROM volume_rollup_1h WHERE bucket_ts < ?", [now - Int64(policy.hourRollupDays * Double(day))])
 
         // Capture files expire with the evidence they belong to; the daemon removes the files.
         try db.run("DELETE FROM capture WHERE ts < ?", [episodeCutoff])

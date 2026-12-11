@@ -43,6 +43,7 @@ struct Rollup {
             let from = try watermark(grain) ?? (first / size) * size
             if upto > from {
                 try rollUp(grain: grain, from: source, size: size, start: from, end: upto)
+                if grain == "1h" { try rollVolumes(start: from, end: upto) }
                 try setWatermark(grain, upto)
                 advanced.insert(grain)
             }
@@ -108,6 +109,25 @@ struct Rollup {
                           AND v.ts >= bucket_ts AND v.ts < bucket_ts + 60000)
             WHERE bucket_ts >= ? AND bucket_ts < ?
             """, [from, to])
+    }
+
+    /// Free space per volume and hour, straight from the raw samples: the lowest value and the last one.
+    private func rollVolumes(start: Int64, end: Int64) throws {
+        try db.run("DELETE FROM volume_rollup_1h WHERE bucket_ts >= ? AND bucket_ts < ?", [start, end])
+        try db.run("""
+            INSERT INTO volume_rollup_1h (bucket_ts, mount, total, free_min)
+            SELECT (s.ts / 3600000) * 3600000, v.mount, MAX(v.total), MIN(v.free)
+            FROM volume_sample v JOIN sample s USING (sample_id) WHERE s.ts >= ? AND s.ts < ? GROUP BY 1, 2
+            """, [start, end])
+        for column in ["free", "free_important"] {
+            try db.run("""
+                UPDATE volume_rollup_1h SET \(column)_last = (
+                  SELECT v.\(column) FROM volume_sample v JOIN sample s USING (sample_id)
+                  WHERE v.mount = volume_rollup_1h.mount AND s.ts >= bucket_ts AND s.ts < bucket_ts + 3600000
+                  ORDER BY s.ts DESC LIMIT 1)
+                WHERE bucket_ts >= ? AND bucket_ts < ?
+                """, [start, end])
+        }
     }
 
     private func rollUp(grain: String, from source: String, size: Int64, start: Int64, end: Int64) throws {
