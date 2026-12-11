@@ -75,6 +75,7 @@ Findings are chronic problems, checked hourly, independent of episodes:
 | Unusual activity | More than three times the app's own normal for that hour of the week |
 | Crash loop | Three or more crash reports for one app within an hour |
 | Disk nearly full | Under 10 % free on the system volume |
+| Disk filling up | Free space fell by 1 GB a day or more over the last week, and at that rate is gone within 7 days. `pmon disk` shows what takes the space |
 
 A finding stays "active" while its condition holds and closes by itself a day after it was last seen.
 

@@ -57,6 +57,18 @@ Measured on 2026-11-20 with the probes in `Experiments/` (raw data in `Experimen
 
 **Decision (go / no-go): go.** Phase 3 is built on the `top` stream as designed, with `ps` as the burst source and the fallback. No assumption was dropped; five were adjusted, all in the interpretation of a counter rather than in the architecture. Two items remain open and are scheduled: sleep behaviour (subphase 1.2) and swap-out behaviour under heavy memory pressure (phase 5 scenario recordings).
 
+### 2.2 Storage findings
+
+Measured on 2026-12-11 with `Experiments/diskscan.swift`, before building disk-space monitoring (section 5.3). The data volume held 210 GB in 2.4 million files and was 98 % full.
+
+| # | Question | Result | What was measured | Consequence |
+|---|---|---|---|---|
+| 1 | Can a folder tree be sized fast enough to do it on demand? | **Yes** | Home folder, 1.48 million entries, 144.5 GB, file cache warm, utility QoS: `fts` 38.0 s (18.0 s CPU), `getattrlistbulk` 34.8 s (16.5 s CPU), `FileManager` enumerator 46.3 s (26.4 s CPU). The whole data volume: 2.31 million entries in 58.8 s with `fts` | A scan is a one-minute job at about half a core: far too heavy for the daemon's tiers, fine when the user asks for it |
+| 2 | Which API? | **`fts`** | `fts` and `getattrlistbulk` gave identical totals; the bulk call was 9 % faster on the home folder. `FileManager` was slowest and counted hard-linked files twice (145.7 GB against 144.5 GB) | `fts`: the code is a fraction of the bulk parser, it is what `du` uses, and each entry's `stat` also carries the access and change times the cleanup rules need |
+| 3 | Does the scanned total explain the space used? | **About 91 % of it** | Scanned 191.0 GB on a data volume that reports 210.0 GB used; 422 folders were unreadable. Against `du` on one folder the difference was 0.2 % | The unexplained remainder (unreadable folders, snapshots) is shown as its own block instead of being hidden. The other volumes of the container (system, preboot, recovery, swap) took a further 30 GB and are shown as "macOS" |
+| 4 | What does macOS let a bare binary read? | **Protected folders are denied without a prompt** | The probe started by launchd got `EPERM` on `~/Library/Mail`, `~/Library/Safari` and `~/Library/Messages`, with no prompt; the same from a terminal without Full Disk Access | Unreadable folders are listed with what to do about them. The design must work without Full Disk Access |
+| 5 | Would a Full Disk Access grant for `pmon-menu` survive an upgrade? | **Not expected to; not measured** | The released binary is ad-hoc signed and lives in a versioned Homebrew path (`Cellar/pmon/<version>/bin`); macOS ties a grant for ad-hoc code to that exact build | Full Disk Access for `pmon-menu` is not recommended. To see everything, run `pmon disk --scan` in a terminal that has Full Disk Access: the dashboard reads the same cached result |
+
 ## 3. What "sluggish" means here
 
 A machine feels slow when the user's foreground work waits on something. There are six things it can wait on; each is a *pressure dimension* with its own cheap signals.
@@ -280,6 +292,19 @@ Differences from the table above: file-descriptor counts are part of the `thread
 *Short-lived processes and blame.* A process that lives for less than the scan interval is seen only by chance, but the chance is proportional to its lifetime, so sightings per executable are a fair sample of where the time went. Each process is attributed to its nearest ancestor that predates the scan, and one event is written per app. When blame is computed, the part of the unattributed CPU share that the scans explain (measured CPU of the short-lived processes where readable, otherwise the time they existed) is moved to those apps, marked with low confidence. Live check with a fork storm of 100 processes a second: 2,364 `bash` processes found, 79 % of the episode moved from "kernel and short-lived processes" to the app that started them.
 
 *Captures.* Files are gzip-compressed, mode 0600, in `captures/` next to the database. Rows expire with the episode evidence (30 days); the daemon deletes files of that age hourly, and the oldest files beyond a 500 MB cap.
+
+### 5.3 Disk space — on demand, outside the daemon
+
+Section 2.2 has the measurements. Two parts with very different costs:
+
+- **Capacity, in the slow tier.** Free space and free-including-purgeable (`volumeAvailableCapacityForImportantUsage`) per local volume, once a minute. An hourly rollup (lowest and last value) keeps the trend for as long as the other hourly rollups. A least-squares line through the last seven days gives the forecast; it is reported only with a day of history or more.
+- **The scan, never in the daemon.** `DiskScanner` walks a folder with `fts` in the process that asked for it (`pmon disk --scan` or the dashboard), at utility priority, cancellable. Sizes are allocated blocks; hard links count once; symbolic links, other volumes and folders that exist only in iCloud are not entered. Unreadable folders are listed and count as zero.
+
+What a scan keeps (`ScanResult`, cached as `disk-scan.json` next to the database, mode 0600): the folder tree cut down so that entries under 1/5000 of the root (at least 1 MB) are folded into one "smaller items" entry per folder, the 200 largest files, bytes per storage category, the unreadable folders, and the cleanup spots. Rules and categories are evaluated on the full tree before it is cut, so a spot is found whatever its size.
+
+**Cleanup spots** come from a fixed catalogue (`CleanupRules`): known cache and build-data folders ("regenerated when needed"), and Trash, old downloads, archives, simulator devices, backups, container disks and large unchanged files ("review first"). Build output inside projects is recognised by folder name plus the project file beside it (`target` only next to `Cargo.toml` or `pom.xml`) and counts only when nothing in it changed for `staleDays`. pmon shows spots and opens them in Finder; it never deletes. That is a deliberate limit: a monitor that removes files needs a level of trust this one has not asked for.
+
+**Presentation.** The Storage tab leads with the numbers, then one thin bar for the whole disk split by category (the part the scan does not explain is its own grey segment, so the bar always adds up to the disk), then a squarified treemap of one folder at a time with one nested level and click-through. A treemap was chosen over a sunburst: area maps directly to bytes, it fills a rectangular window, and labels fit inside the blocks. The same entries are listed beside the map, since blocks too small to label would otherwise be unreachable.
 
 ## 6. What gets stored per sweep
 
@@ -669,6 +694,7 @@ Steady state is under 200 MB. Deletion is by `sample_id` range, which is a cheap
 - **Idle apps are folded in the rollups too.** An app keeps its own row in a minute only if it used 60 ms of CPU, did 1 MB of I/O, holds 100 MB or was in focus; the rest is summed into `pmon.other`. Measured: 35 rows per minute instead of over 200, with identical totals.
 - **`blame` in the app rollups** is sluggish-minutes caused, credited to the minute in which the episode ended.
 - **Retention** runs when an hour completes (and in batches of 4 000 samples each minute while there is a backlog). Raw samples are deleted only after they have been rolled up, and never from an episode's window (five minutes either side) until that is 30 days old. Process rows of long-exited processes that nothing refers to are removed. Freed pages are returned with an incremental vacuum.
+- **Volumes** (migration 8): `volume_sample.free_important` holds free space counting purgeable data, and `volume_rollup_1h (bucket_ts, mount, total, free_min, free_last, free_important_last)` is rolled straight from the raw samples each hour and kept as long as the other hourly rollups. The migration fills it from the raw samples still present. `disk_filling` (free space gone within 7 days at the last week's rate, and falling by 1 GB a day or more) joins the findings.
 - **Findings** are evaluated hourly from the rollups. Two changes from the list in 8.4: `crash_loop` is three or more of the system's own crash reports for one app within an hour (counting process starts flagged every helper at daemon start, then every build, then launchd's on-demand Spotlight workers on the live machine); and `disk_nearly_full` was added, attached to a synthetic app "This Mac". "Background tax" is a report (`pmon top`), not a finding.
 - **Baselines** are recomputed daily from four weeks of hourly rollups: median and 95th percentile of CPU and footprint per app, for all hours together and per hour of the week (UTC). The anomaly rule uses the all-hours baseline and needs at least 24 hours of history.
 - **Reports** read through one query layer that picks the rollup grain from the time range and falls back to a finer grain while a young database has no complete hours or days yet.
@@ -747,6 +773,7 @@ Every command takes `--json`. The HTML report is a generated static file, not a 
 - All data stays on the machine. The daemon's only network code is the update check: one HTTPS request to the GitHub API about once a day, carrying no recorded data (`updates.autoCheck` switches it off).
 - Database and captures are readable only by the owner (mode 0600 / 0700).
 - Not collected by default: command-line arguments, window titles, URLs, file names, network peers.
+- The disk scan is the exception for file names, and only on request: the names and sizes of larger folders and files are kept in `disk-scan.json` (owner-only), never in the database and never in a report.
 - Stack captures can contain symbol names from the user's own code; they are local and expire after 30 days.
 - The default install runs entirely as the user and touches nothing outside the home directory.
 - The optional root helper accepts requests only from the installing user's `pmond` (code-signature and uid check), takes pids as its only input, and runs a fixed list of commands. It never executes caller-supplied paths or arguments.

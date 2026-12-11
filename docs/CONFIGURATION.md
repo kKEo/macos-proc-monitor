@@ -78,6 +78,16 @@ Each is `"off"`, `"triggered"` (only around a slowdown, within the budget) or `"
 | `notify` | true | One notification per new version; independent of the `notifications` switch |
 | `repository` | `kKEo/macos-proc-monitor` | GitHub repository the releases come from, as owner/name (for a fork) |
 
+## Storage (`storage`)
+
+Settings of the disk scan (`pmon disk --scan`, the Storage tab). They are read when a scan starts; no restart is needed.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `scanRoot` | `~` | Folder to scan. `/` scans the whole data volume (everything except macOS itself) |
+| `staleDays` | 90 | Downloads and build output unchanged for this long count as cleanup spots; large files after twice as long |
+| `minSpotMB` | 100 | A cleanup spot is listed when it holds at least this much |
+
 ## Retention (`retention`)
 
 | Key | Default | Meaning |
@@ -86,7 +96,7 @@ Each is `"off"`, `"triggered"` (only around a slowdown, within the budget) or `"
 | `episodeDays` | 30 | Raw samples around a slowdown, and capture files |
 | `episodeMarginSeconds` | 300 | How much either side of a slowdown counts as "around" |
 | `minuteRollupDays` | 14 | Per-minute summaries |
-| `hourRollupDays` | 400 | Per-hour summaries. Daily summaries are kept indefinitely |
+| `hourRollupDays` | 400 | Per-hour summaries, including free disk space. Daily summaries are kept indefinitely |
 
 ## Detection and blame (`thresholds`)
 

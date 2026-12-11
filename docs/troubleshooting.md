@@ -13,3 +13,7 @@
 | A slowdown you felt was not recorded | Run `pmon mark` when it happens; marks are used to tune detection (`pmon calibrate`) |
 | An episode names "Kernel and short-lived processes" | Switch on the `shortLived` collector: `pmon config set shortLived triggered` |
 | Notifications do not appear | Allow notifications for "Script Editor" in System Settings › Notifications |
+| The Storage tab or `pmon disk` says folders could not be read | macOS protects Mail, Messages, Safari, Photos and other apps' data. They count as zero. To include them, allow your terminal under System Settings › Privacy & Security › Full Disk Access and run `pmon disk --scan` there; the Storage tab shows the same result. Granting Full Disk Access to `pmon-menu` itself is not recommended: macOS forgets it at the next update |
+| Desktop, Documents or Downloads show as "not readable" | You declined when macOS asked. Allow pmon-menu (or your terminal) under System Settings › Privacy & Security › Files and Folders, then scan again |
+| The folder sizes do not add up to the used space | Normal: macOS itself, other users, local snapshots and unreadable folders are outside the scan and shown as "Outside the scan". Set `storage.scanRoot` to `/` to cover more |
+| `pmon disk` shows "No trend yet" | The forecast needs a day of samples from a daemon of this version; restart the daemon after upgrading (`pmon install`, or `brew services restart pmon`) |
